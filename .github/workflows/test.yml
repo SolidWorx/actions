@@ -1,0 +1,42 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+
+      - name: Run actionlint
+        uses: "docker://rhysd/actionlint:1.7.7"
+        with:
+          args: -color
+
+      - name: Run shellcheck
+        run: |
+          find . -type f -perm -u+x -not -path './.git/*' \
+              -exec sh -c 'head -1 "$1" | grep -q "^#!.*bash"' _ {} \; \
+              -exec shellcheck {} +
+
+      - name: Run tests
+        run: |
+          for TEST in ./*/test
+          do
+              echo "== $TEST"
+              "$TEST"
+          done

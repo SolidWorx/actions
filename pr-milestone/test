@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#
+# Runs pr-milestone against a stubbed gh.
+#
+#     pr-milestone/test
+#
+# Each case fixes the branches, the open milestones and the pull request the
+# stub reports, so resolution is checked without touching GitHub. The stub
+# records PATCH calls instead of making them, which is how assigning and not
+# assigning are told apart.
+
+set -e
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT="$HERE/pr-milestone"
+STUB="$(mktemp -d)"
+
+trap 'rm -rf "$STUB"' EXIT
+
+cat > "$STUB/gh" <<'STUB_SCRIPT'
+#!/usr/bin/env bash
+case "$*" in
+    *"--method PATCH"*) echo "$*" >> "$GH_STUB_PATCHES" ;;
+    */pulls/*) printf '%b\n' "$GH_STUB_PULL" ;;
+    *"/branches?"*) printf '%b\n' "$GH_STUB_BRANCHES" ;;
+    *"/milestones?"*) printf '%b\n' "$GH_STUB_MILESTONES" ;;
+    *) echo "gh stub got an unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB_SCRIPT
+
+chmod +x "$STUB/gh"
+
+export PATH="$STUB:$PATH"
+export GH_STUB_PATCHES="$STUB/patches"
+export GH_STUB_BRANCHES='2.x\n1.7.x\n1.x\n1.6.x\nrender-templates'
+export GH_STUB_MILESTONES='2\t2.0.0\n11\t1.7.8\n5\t1.8.0\n6\t1.6.4'
+export GH_STUB_PULL='2.x\t0'
+
+PASSED=0
+FAILED=0
+STATUS=0
+OUTPUT=""
+PATCHES=""
+
+function run()
+{
+    : > "$GH_STUB_PATCHES"
+
+    STATUS=0
+    OUTPUT="$("$SCRIPT" --repo owner/name "$@" 2>&1)" || STATUS=$?
+    PATCHES="$(cat "$GH_STUB_PATCHES")"
+}
+
+# expect <name> <status> <output substring> <patch substring, or none>
+function expect()
+{
+    local NAME="$1"
+    local WANT_STATUS="$2"
+    local WANT_OUTPUT="$3"
+    local WANT_PATCHES="$4"
+    local PATCHES_MATCH=1
+
+    if [[ "$WANT_PATCHES" == "none" ]]
+    then
+        [[ -z "$PATCHES" ]] || PATCHES_MATCH=0
+    else
+        [[ "$PATCHES" == *"$WANT_PATCHES"* ]] || PATCHES_MATCH=0
+    fi
+
+    if [[ "$STATUS" == "$WANT_STATUS" && "$OUTPUT" == *"$WANT_OUTPUT"* && "$PATCHES_MATCH" == 1 ]]
+    then
+        PASSED=$(( PASSED + 1 ))
+        echo "ok - $NAME"
+        return
+    fi
+
+    FAILED=$(( FAILED + 1 ))
+    echo "not ok - $NAME"
+    echo "    wanted status $WANT_STATUS, output matching '$WANT_OUTPUT', patches '$WANT_PATCHES'"
+    echo "    got status $STATUS, output '$OUTPUT', patches '$PATCHES'"
+}
+
+run --branch 2.x
+expect "a minor branch resolves to its open milestone" 0 '2.x -> 2.0.0 (#2)' none
+
+run --branch 1.7.x
+expect "a patch branch resolves to its open milestone" 0 '1.7.x -> 1.7.8 (#11)' none
+
+run --branch 1.x
+expect "a milestone with no X.Y.x branch falls back to X.x" 0 '1.x -> 1.8.0 (#5)' none
+
+run --branch 1.6.x
+expect "the more specific branch wins over the major one" 0 '1.6.x -> 1.6.4 (#6)' none
+
+run --branch render-templates
+expect "a topic branch is left alone" 0 'not a release branch' none
+
+run --branch 3.x
+expect "a release branch with no open milestone fails" 1 'no open milestone for 3.x' none
+
+GH_STUB_MILESTONES='2\t2.0.0\n12\t2.1.0' run --branch 2.x
+expect "two open milestones for one branch fails" 1 'more than one open milestone for 2.x: 2.0.0 2.1.0' none
+
+run 7
+expect "an unmilestoned pull request is assigned" 0 'Put pull request #7 on 2.0.0 (#2)' 'milestone=2'
+
+GH_STUB_PULL='2.x\t2' run 7
+expect "a pull request already on the milestone is left alone" 0 'already on 2.0.0' none
+
+GH_STUB_PULL='2.x\t11' run 7
+expect "a pull request on the wrong milestone is moved" 0 'Put pull request #7 on 2.0.0 (#2)' 'milestone=2'
+
+run 7 --dry-run
+expect "a dry run assigns nothing" 0 'Would put pull request #7 on 2.0.0 (#2)' none
+
+GH_STUB_PULL='render-templates\t0' run 7
+expect "a pull request onto a topic branch is left alone" 0 'not a release branch' none
+
+GH_STUB_PULL='2.x\t0' run 7 --branch 1.7.x
+expect "--branch overrides the pull request's base" 0 'Put pull request #7 on 1.7.8 (#11)' 'milestone=11'
+
+echo
+echo "$PASSED passed, $FAILED failed"
+
+(( FAILED == 0 ))

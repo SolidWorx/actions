@@ -1,0 +1,39 @@
+name: PR milestone
+description: Put a pull request on the open milestone belonging to the branch it targets.
+
+inputs:
+  pr:
+    description: Number of the pull request to put on a milestone.
+    required: true
+  repository:
+    description: Repository the pull request belongs to, as owner/name.
+    required: false
+    default: ${{ github.repository }}
+  token:
+    description: Token able to read milestones and write pull requests.
+    required: false
+    default: ${{ github.token }}
+  dry-run:
+    description: Resolve the milestone and report it without assigning it.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # GITHUB_ACTION_PATH is where the runner puts this action's own files, so
+    # the calling workflow does not have to check anything out.
+    - name: Run pr-milestone
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        PR: ${{ inputs.pr }}
+        REPO: ${{ inputs.repository }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        if [[ "$DRY_RUN" == "true" ]]
+        then
+            "$GITHUB_ACTION_PATH/pr-milestone" "$PR" --repo "$REPO" --dry-run
+        else
+            "$GITHUB_ACTION_PATH/pr-milestone" "$PR" --repo "$REPO"
+        fi

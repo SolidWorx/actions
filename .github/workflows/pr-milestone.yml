@@ -1,0 +1,40 @@
+name: PR milestone
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: "Pull request to put on a milestone. Defaults to the one the calling event is about."
+        required: false
+        type: string
+        default: ""
+      runs-on:
+        description: "Runner to use. Needs the gh CLI on it."
+        required: false
+        type: string
+        default: ubuntu-latest
+
+# The caller has to grant issues: write and pull-requests: write. Declaring them
+# here as well would only ever narrow what the caller granted, and would fail
+# outright on a caller that granted less.
+
+concurrency:
+  group: pr-milestone-${{ github.repository }}-${{ inputs.pr || github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  milestone:
+    name: Assign milestone
+    runs-on: ${{ inputs.runs-on }}
+    # An edited event fires for the title and the body as well. Only a changed
+    # base branch changes which milestone applies, so one set by hand survives
+    # every other edit.
+    if: github.event.action != 'edited' || github.event.changes.base.ref.from != null
+
+    steps:
+      # Referenced by full path rather than ./pr-milestone: a relative path in a
+      # reusable workflow resolves against the calling repository, not this one.
+      - name: Assign milestone
+        uses: SolidWorx/actions/pr-milestone@main
+        with:
+          pr: ${{ inputs.pr || github.event.pull_request.number }}
